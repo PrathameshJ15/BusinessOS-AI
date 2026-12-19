@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { validateSmartSlug, validateDestination } from '@/lib/smart-links';
 import { SmartLinkDestinationType } from '@businessos/shared';
@@ -20,9 +20,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Link ID is required.' }, { status: 400 });
     }
 
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     // Verify tenant ownership
     const existingLink = await prisma.smartLink.findFirst({
@@ -159,6 +157,9 @@ export async function PATCH(
       message: 'Smart link updated successfully.',
     });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/smart-links/[id]] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to update smart link.' },
@@ -180,9 +181,7 @@ export async function DELETE(
       return NextResponse.json({ error: 'Link ID is required.' }, { status: 400 });
     }
 
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const existingLink = await prisma.smartLink.findFirst({
       where: {
@@ -207,6 +206,9 @@ export async function DELETE(
       message: 'Smart link deleted successfully.',
     });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[DELETE /api/smart-links/[id]] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to delete smart link.' },

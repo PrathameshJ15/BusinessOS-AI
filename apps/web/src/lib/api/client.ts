@@ -1,7 +1,7 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 export async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('businessos-token') || 'mock_bearer_token' : '';
+  const token = typeof window !== 'undefined' ? localStorage.getItem('businessos-token') || '' : '';
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

@@ -104,7 +104,7 @@ A three-tier defense-in-depth security model was implemented:
 | Route | Classification | Access Rule / Behavior |
 | :--- | :--- | :--- |
 | `/` | **Public** | Marketing landing page accessible to all users. |
-| `/login` | **Public / Auth** | Login portal. Logged-in users are redirected to `/dashboard`. |
+| `/login` | **Public / Auth** | Login & Sign Up portal with Google OAuth. Logged-in users see an active-session banner (Open Dashboard or Sign Out). |
 | `/site/[slug]` | **Public** | Merchant public storefronts (e.g. `/site/lumina-luxe`). |
 | `/go/[slug]` | **Public** | Marketing smart links & redirect attribution engine. |
 | `/api/auth/*` | **Public** | NextAuth signin/signout/callback endpoints. |
@@ -231,6 +231,16 @@ A comprehensive automated test suite was created in `apps/api/src/tests/mandator
 
 ### 7. Remaining Issues / Notes
 
-- **Zero Blocking Issues**: All requirements from the specification have been implemented and verified.
-- **Preserved UI/UX**: 100% of existing components, design tokens, responsive breakpoints, landing page sections, and navigation aesthetics were preserved without regression.
-- **Production Readiness**: Ready for deployment.
+- **Security Hardening Complete (Dec 2026)**:
+  - Next.js middleware strictly verifies signed NextAuth JWT tokens (no unsigned cookie/header bypasses or hardcoded fallback secret).
+  - All protected Next.js API routes use `requireServerUser()` strictly derived from `getServerSession(authOptions)`; `x-saarthi-user-email` and `saarthi_user_email` spoofing paths were removed.
+  - Added nullable `passwordHash` column to `User` in Prisma + Neon PostgreSQL (`scrypt` salted password hashing) and prevented duplicate email overwrites in `POST /api/auth/register`.
+  - Google OAuth button is prominently available on both Sign In and Sign Up tabs, verifies `email_verified`, resolves `token.id` to the Prisma `User.id`, and provisions an isolated organization workspace for new Google users.
+  - Hardened NestJS `AuthGuard` with HS256 JWT verification (`JWT_SECRET`), enforced tenant filters on `BusinessOSRepository.updateLeadStage()` / `replyToReview()`, scoped billing updates to `organizationId`, removed fake HTTP `200`/`201` fallbacks and unknown-slug Lumina Luxe hijacks, and HTML-escaped `/go/[slug]` error pages.
+  - Configured ESLint (`apps/web/.eslintrc.json`) and fixed a conditional `useMemo` hook call in `ChatMessageContent.tsx`.
+- **Remaining Production Setup**:
+  - Add live Razorpay keys + `RAZORPAY_WEBHOOK_SECRET` and switch `RAZORPAY_MODE` off `SIMULATION` before accepting real payments.
+  - Confirm `http://localhost:3000/api/auth/callback/google` (and your production domain callback URL) are registered in Google Cloud Console OAuth 2.0 credentials.
+  - Wire real WhatsApp Business / Email / SMS outbound providers for campaigns (currently stored as `DRAFT`/`SCHEDULED` with zero fake delivery stats; reactivation & social modals are simulation tools).
+  - Decide whether to migrate `apps/api` (NestJS) off in-memory `dbRepository` to Prisma or consolidate strictly onto Next.js API routes.
+  - Add versioned Prisma migrations directory when moving to automated CI/CD deploys.

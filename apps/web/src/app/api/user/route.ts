@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth-options';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { updateUser } from '@/lib/data/users';
 
 export const dynamic = 'force-dynamic';
@@ -9,34 +9,37 @@ export const runtime = 'nodejs';
 
 // ─── GET /api/user — Get current authenticated user details from database ──
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const session = await getServerSession(authOptions);
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const targetEmail = activeEmailHeader || session?.user?.email || cookieEmail || undefined;
-
-    const user = await getServerUser(targetEmail);
+    const user = await requireServerUser();
     return NextResponse.json({
       ...user,
-      isGoogleAuth: Boolean(session?.user?.email && session.user.email === user.email),
+      isGoogleAuth: Boolean(session?.user?.email && session.user.email.toLowerCase() === user.email.toLowerCase()),
     });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/user] Error:', error);
     return NextResponse.json({ error: 'Failed to retrieve user context.' }, { status: 500 });
   }
 }
 
-// ─── PATCH /api/user — Update user settings ──────────────────────────────────
+// ─── PATCH /api/user — Update current authenticated user's profile ───────────
 
 export async function PATCH(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const currentUser = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const currentUser = await requireServerUser();
+    const body = await request.json().catch(() => ({}));
 
-    const body = await request.json();
-    const updatedDbUser = await updateUser(currentUser.id, body);
+    // Prevent arbitrary email hijacking through profile PATCH
+    const updatedDbUser = await updateUser(currentUser.id, {
+      name: body.name,
+      image: body.image,
+      avatarUrl: body.avatarUrl,
+      phone: body.phone,
+    });
 
     const updatedUser = {
       ...currentUser,
@@ -47,47 +50,20 @@ export async function PATCH(request: NextRequest) {
       phone: updatedDbUser.phone,
     };
 
-    const response = NextResponse.json({ success: true, user: updatedUser });
-
-    if (body.email && body.email.trim() !== currentUser.email) {
-      response.cookies.set('saarthi_user_email', updatedDbUser.email, {
-        path: '/',
-        httpOnly: false,
-        sameSite: 'lax',
-        maxAge: 86400 * 30,
-      });
-    }
-
-    return response;
+    return NextResponse.json({ success: true, user: updatedUser });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/user] Error:', error);
-    return NextResponse.json({ error: error.message || 'Failed to update user settings.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update user settings.' }, { status: 500 });
   }
 }
 
-// ─── POST /api/user/switch — Switch current active account ──────────────────
-
-export async function POST(request: NextRequest) {
-  try {
-    const { email } = await request.json();
-
-    if (!email || typeof email !== 'string') {
-      return NextResponse.json({ error: 'Valid email is required.' }, { status: 400 });
-    }
-
-    const user = await getServerUser(email.trim());
-
-    const response = NextResponse.json({ success: true, user });
-    response.cookies.set('saarthi_user_email', user.email, {
-      path: '/',
-      httpOnly: false,
-      sameSite: 'lax',
-      maxAge: 86400 * 30, // 30 days
-    });
-
-    return response;
-  } catch (error) {
-    console.error('[POST /api/user/switch] Error:', error);
-    return NextResponse.json({ error: 'Failed to switch user account.' }, { status: 500 });
-  }
+// Account impersonation via POST /api/user is disabled. Users must sign out and re-authenticate.
+export async function POST() {
+  return NextResponse.json(
+    { error: 'Direct account switching is disabled for security. Please sign out and sign in with the target account.' },
+    { status: 403 }
+  );
 }

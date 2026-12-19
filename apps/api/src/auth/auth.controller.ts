@@ -20,8 +20,8 @@ export class AuthController {
   }
 
   @Post('login')
-  @ApiOperation({ summary: 'Authenticate user credentials' })
-  async login(@Body() body: { email: string }) {
-    return this.authService.login(body.email || 'ananya@luminaluxe.com');
+  @ApiOperation({ summary: 'Authenticate user credentials and issue a signed HS256 JWT' })
+  async login(@Body() body: { email: string; password: string }) {
+    return this.authService.login(body?.email || '', body?.password || '');
   }
 }

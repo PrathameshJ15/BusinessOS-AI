@@ -96,7 +96,6 @@ export function PaymentLinkModal({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-saarthi-user-email': session.userEmail,
           },
           body: JSON.stringify({
             amount: rawAmount,

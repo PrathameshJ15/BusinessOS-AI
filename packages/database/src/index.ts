@@ -165,11 +165,11 @@ export class BusinessOSRepository {
   }
 
   updateLeadStage(orgId: string, leadId: string, stage: string) {
-    const lead = this.leads.find((l) => l.id === leadId);
+    const lead = this.leads.find((l) => l.id === leadId && l.organizationId === orgId);
     if (lead) {
       lead.stage = stage as any;
     }
-    return lead;
+    return lead || null;
   }
 
   addBooking(orgId: string | any, data?: any) {
@@ -185,11 +185,11 @@ export class BusinessOSRepository {
   }
 
   replyToReview(orgId: string, reviewId: string, responseText: string) {
-    const rev = this.reviews.find((r) => r.id === reviewId);
+    const rev = this.reviews.find((r) => r.id === reviewId && r.organizationId === orgId);
     if (rev) {
       rev.responseText = responseText;
     }
-    return rev;
+    return rev || null;
   }
 
   addInvoice(invoice: any) {

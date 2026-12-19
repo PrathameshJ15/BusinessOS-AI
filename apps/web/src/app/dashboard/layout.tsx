@@ -10,47 +10,33 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
-  const { data: session, status } = useSession();
-  const [cookieAuthChecked, setCookieAuthChecked] = useState(false);
-  const [hasAuthCookie, setHasAuthCookie] = useState(false);
-
-  useEffect(() => {
-    const hasCookie = Boolean(
-      document.cookie.includes('saarthi_user_email=') ||
-      document.cookie.includes('next-auth.session-token=') ||
-      document.cookie.includes('__Secure-next-auth.session-token=')
-    );
-    setHasAuthCookie(hasCookie);
-    setCookieAuthChecked(true);
-  }, []);
+  const { status } = useSession();
 
   // Close mobile drawer whenever the user navigates
   useEffect(() => {
     setMobileNavOpen(false);
   }, [pathname]);
 
-  // Client-side authentication guard: enforce login before rendering protected application content
+  // Client-side authentication guard strictly backed by NextAuth session
   useEffect(() => {
-    if (!cookieAuthChecked) return;
-    if (status === 'unauthenticated' && !hasAuthCookie) {
+    if (status === 'unauthenticated') {
       const destination = encodeURIComponent(pathname || '/dashboard');
       router.replace(`/login?callbackUrl=${destination}&error=Unauthorized`);
     }
-  }, [cookieAuthChecked, hasAuthCookie, status, pathname, router]);
+  }, [status, pathname, router]);
 
-  // Back-Forward Cache (BFCache) protection: prevents browser back navigation from restoring cached dashboard after logout
+  // Back-Forward Cache (BFCache) protection: prevent restoring stale protected DOM after logout
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (event.persisted && status === 'unauthenticated' && !hasAuthCookie) {
+      if (event.persisted && status === 'unauthenticated') {
         window.location.replace('/login?error=SessionExpired');
       }
     };
     window.addEventListener('pageshow', handlePageShow);
     return () => window.removeEventListener('pageshow', handlePageShow);
-  }, [status, hasAuthCookie]);
+  }, [status]);
 
-  // Show secure loading state while session verification completes
-  if (!cookieAuthChecked || (status === 'loading' && !hasAuthCookie)) {
+  if (status === 'loading') {
     return (
       <div className="min-h-screen min-h-[100dvh] flex flex-col items-center justify-center bg-zinc-50 dark:bg-[#09090b] text-zinc-400 font-sans">
         <div className="flex flex-col items-center gap-3">
@@ -63,8 +49,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  // Do not render protected application content for unauthenticated users
-  if (status === 'unauthenticated' && !hasAuthCookie) {
+  if (status === 'unauthenticated') {
     return null;
   }
 

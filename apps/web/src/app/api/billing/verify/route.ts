@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { verifyPaymentSignature } from '@/lib/razorpay';
 import { Plan } from '@businessos/database';
@@ -11,20 +11,10 @@ export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    let user: any = null;
-    try {
-      const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-      const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-      user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
-    } catch {
-      // Public customer checkout context - no session required
-      user = { organizationId: 'org-lumina-101' };
-    }
+    const user = await requireServerUser();
 
-    let body: any;
-    try {
-      body = await request.json();
-    } catch {
+    const body = await request.json().catch(() => null);
+    if (!body) {
       return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
     }
 
@@ -45,7 +35,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Verify Payment Signature using HMAC-SHA256
     const isValid = verifyPaymentSignature(
       razorpay_order_id,
       razorpay_payment_id,
@@ -59,52 +48,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 2. Mark Invoice as PAID in Neon DB if invoiceId or razorpay_order_id matches
+    // Tenant-scoped invoice update
     let updatedInvoice = null;
-    try {
-      if (invoiceId) {
-        updatedInvoice = await prisma.invoice.updateMany({
-          where: {
-            id: invoiceId,
-          },
-          data: {
-            status: 'PAID',
-            razorpayPaymentId: razorpay_payment_id,
-          },
-        });
-      } else if (razorpay_order_id) {
-        updatedInvoice = await prisma.invoice.updateMany({
-          where: {
-            razorpayOrderId: razorpay_order_id,
-          },
-          data: {
-            status: 'PAID',
-            razorpayPaymentId: razorpay_payment_id,
-          },
-        });
-      }
-    } catch (invErr) {
-      console.warn('[POST /api/billing/verify] Could not update invoice in DB:', invErr);
+    if (invoiceId) {
+      updatedInvoice = await prisma.invoice.updateMany({
+        where: {
+          id: invoiceId,
+          organizationId: user.organizationId,
+        },
+        data: {
+          status: 'PAID',
+          razorpayPaymentId: razorpay_payment_id,
+        },
+      });
+    } else {
+      updatedInvoice = await prisma.invoice.updateMany({
+        where: {
+          razorpayOrderId: razorpay_order_id,
+          organizationId: user.organizationId,
+        },
+        data: {
+          status: 'PAID',
+          razorpayPaymentId: razorpay_payment_id,
+        },
+      });
     }
 
-    // 3. Mark Booking as PAID if bookingId provided
+    // Tenant-scoped booking update
     if (bookingId) {
-      try {
-        await prisma.booking.updateMany({
-          where: {
-            id: bookingId,
-          },
-          data: {
-            paymentStatus: 'PAID',
-          },
-        });
-      } catch (bkErr) {
-        console.warn('[POST /api/billing/verify] Could not update booking in DB:', bkErr);
-      }
+      await prisma.booking.updateMany({
+        where: {
+          id: bookingId,
+          organizationId: user.organizationId,
+        },
+        data: {
+          paymentStatus: 'PAID',
+        },
+      });
     }
 
-    // 4. Update or Upsert Subscription in Neon DB only if this is a subscription checkout
-    const planEnum = (plan && plan.toUpperCase() in Plan ? plan.toUpperCase() : 'PRO') as Plan;
+    const planEnum = (plan && String(plan).toUpperCase() in Plan ? String(plan).toUpperCase() : 'PRO') as Plan;
     let updatedSubscription = null;
     if (isSubscriptionPayment && plan) {
       const planAmounts: Record<string, number> = {
@@ -113,30 +96,26 @@ export async function POST(request: NextRequest) {
         PRO: 2999,
         ENTERPRISE: 7999,
       };
-      const amount = planAmounts[planEnum] || 2999;
+      const amount = planAmounts[planEnum] ?? 2999;
 
-      try {
-        updatedSubscription = await prisma.subscription.upsert({
-          where: { organizationId: user.organizationId },
-          update: {
-            plan: planEnum,
-            status: 'ACTIVE',
-            amount,
-            currency: 'INR',
-            razorpaySubscriptionId: razorpay_payment_id,
-          },
-          create: {
-            organizationId: user.organizationId,
-            plan: planEnum,
-            status: 'ACTIVE',
-            amount,
-            currency: 'INR',
-            razorpaySubscriptionId: razorpay_payment_id,
-          },
-        });
-      } catch (subErr) {
-        console.warn('[POST /api/billing/verify] Could not upsert subscription in DB:', subErr);
-      }
+      updatedSubscription = await prisma.subscription.upsert({
+        where: { organizationId: user.organizationId },
+        update: {
+          plan: planEnum,
+          status: 'ACTIVE',
+          amount,
+          currency: 'INR',
+          razorpaySubscriptionId: razorpay_payment_id,
+        },
+        create: {
+          organizationId: user.organizationId,
+          plan: planEnum,
+          status: 'ACTIVE',
+          amount,
+          currency: 'INR',
+          razorpaySubscriptionId: razorpay_payment_id,
+        },
+      });
     }
 
     return NextResponse.json({
@@ -147,13 +126,13 @@ export async function POST(request: NextRequest) {
       plan: planEnum,
       status: 'ACTIVE',
       subscription: updatedSubscription,
-      invoiceUpdated: Boolean(updatedInvoice),
+      invoiceUpdated: Boolean(updatedInvoice && updatedInvoice.count > 0),
     });
-  } catch (error: any) {
+  } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/billing/verify] Verification Error:', error);
-    return NextResponse.json(
-      { error: error.message || 'Payment verification failed.' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Payment verification failed.' }, { status: 500 });
   }
 }

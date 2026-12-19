@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { mockStaff } from '@businessos/database';
 
@@ -10,9 +10,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let staff = await prisma.staff.findMany({
       where: { organizationId: user.organizationId },
@@ -45,6 +43,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(staff);
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/staff] Error:', error);
     return NextResponse.json({ error: 'Failed to fetch staff members.' }, { status: 500 });
   }
@@ -54,9 +55,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -90,6 +89,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(staffMember, { status: 201 });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/staff] Error:', error);
     return NextResponse.json({ error: 'Failed to create staff member.' }, { status: 500 });
   }

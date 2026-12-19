@@ -10,7 +10,7 @@ export interface RazorpayOrderPayload {
 export interface RazorpayOrderResponse {
   id: string;
   entity: 'order';
-  amount: number; // in paise (e.g. 299900)
+  amount: number; // in paise
   amount_paid: number;
   amount_due: number;
   currency: string;
@@ -23,29 +23,30 @@ export interface RazorpayOrderResponse {
 }
 
 export function getRazorpayConfig() {
-  const mode = process.env.RAZORPAY_MODE || 'SIMULATION';
-  const keyId = process.env.RAZORPAY_KEY_ID || 'rzp_test_simulated_key_123';
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_simulated_secret_456';
-  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || 'rzp_whsec_simulated_secret_789';
+  const mode = process.env.RAZORPAY_MODE || (process.env.NODE_ENV === 'production' ? 'LIVE' : 'SIMULATION');
+  const keyId = process.env.RAZORPAY_KEY_ID || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
-  const isRealCredentials =
+  const isRealCredentials = Boolean(
     keyId &&
-    keySecret &&
-    !keyId.includes('simulated') &&
-    keyId.startsWith('rzp_') &&
-    mode !== 'SIMULATION';
+      keySecret &&
+      !keyId.includes('simulated') &&
+      keyId.startsWith('rzp_') &&
+      mode !== 'SIMULATION'
+  );
 
   return {
     mode,
     keyId,
     keySecret,
     webhookSecret,
-    isRealCredentials: Boolean(isRealCredentials),
+    isRealCredentials,
   };
 }
 
 /**
- * Creates a Razorpay order either via direct REST API or simulated sandbox order.
+ * Creates a Razorpay order either via direct REST API or local sandbox simulation order.
  */
 export async function createRazorpayOrder(
   payload: RazorpayOrderPayload
@@ -60,7 +61,7 @@ export async function createRazorpayOrder(
     const res = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
-        'Authorization': `Basic ${authHeader}`,
+        Authorization: `Basic ${authHeader}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -72,7 +73,7 @@ export async function createRazorpayOrder(
     });
 
     if (!res.ok) {
-      const err = await res.json();
+      const err = await res.json().catch(() => ({}));
       throw new Error(err.error?.description || 'Failed to create Razorpay live order');
     }
 
@@ -83,8 +84,11 @@ export async function createRazorpayOrder(
     };
   }
 
-  // Deterministic Sandbox / Simulation Order
-  const simulatedOrderId = `order_sim_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  if (config.mode !== 'SIMULATION') {
+    throw new Error('Razorpay credentials are not configured for live billing.');
+  }
+
+  const simulatedOrderId = `order_sim_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   return {
     id: simulatedOrderId,
     entity: 'order',
@@ -97,7 +101,7 @@ export async function createRazorpayOrder(
     attempts: 0,
     notes: payload.notes || {},
     created_at: Math.floor(Date.now() / 1000),
-    key_id: config.keyId,
+    key_id: config.keyId || 'rzp_test_sandbox',
   };
 }
 
@@ -109,14 +113,16 @@ export function verifyPaymentSignature(
   paymentId: string,
   signature: string
 ): boolean {
+  if (!orderId || !paymentId || !signature) return false;
   const config = getRazorpayConfig();
 
-  // Sandbox simulation override
-  if (!config.isRealCredentials) {
+  if (!config.isRealCredentials && config.mode === 'SIMULATION') {
     if (signature.startsWith('sim_sig_') || signature === 'valid_sandbox_signature') {
       return true;
     }
   }
+
+  if (!config.keySecret) return false;
 
   try {
     const expectedSignature = crypto
@@ -124,10 +130,10 @@ export function verifyPaymentSignature(
       .update(`${orderId}|${paymentId}`)
       .digest('hex');
 
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, 'hex'),
-      Buffer.from(expectedSignature, 'hex')
-    );
+    const sigBuf = Buffer.from(signature, 'hex');
+    const expBuf = Buffer.from(expectedSignature, 'hex');
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
   } catch {
     return false;
   }
@@ -136,15 +142,17 @@ export function verifyPaymentSignature(
 /**
  * Validates Razorpay Webhook signature: HMAC-SHA256(rawBody, webhookSecret)
  */
-export function verifyWebhookSignature(
-  rawBody: string,
-  signature: string
-): boolean {
+export function verifyWebhookSignature(rawBody: string, signature: string): boolean {
+  if (!rawBody || !signature) return false;
   const config = getRazorpayConfig();
 
-  if (!config.isRealCredentials && (signature === 'valid_sandbox_webhook' || signature.startsWith('wh_sim_'))) {
-    return true;
+  if (!config.isRealCredentials && config.mode === 'SIMULATION') {
+    if (signature === 'valid_sandbox_webhook' || signature.startsWith('wh_sim_')) {
+      return true;
+    }
   }
+
+  if (!config.webhookSecret) return false;
 
   try {
     const expectedSignature = crypto
@@ -152,10 +160,10 @@ export function verifyWebhookSignature(
       .update(rawBody)
       .digest('hex');
 
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, 'hex'),
-      Buffer.from(expectedSignature, 'hex')
-    );
+    const sigBuf = Buffer.from(signature, 'hex');
+    const expBuf = Buffer.from(expectedSignature, 'hex');
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
   } catch {
     return false;
   }

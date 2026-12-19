@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
@@ -9,9 +9,7 @@ export const runtime = 'nodejs';
 
 export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const { id } = params;
     if (!id) {
@@ -45,6 +43,9 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/leads/:id] Error:', error);
     return NextResponse.json({ error: 'Failed to update lead.' }, { status: 500 });
   }
@@ -54,9 +55,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
 export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const { id } = params;
     const existing = await prisma.lead.findFirst({
@@ -70,6 +69,9 @@ export async function DELETE(request: NextRequest, { params }: { params: { id: s
     await prisma.lead.delete({ where: { id } });
     return NextResponse.json({ success: true, deletedId: id });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[DELETE /api/leads/:id] Error:', error);
     return NextResponse.json({ error: 'Failed to delete lead.' }, { status: 500 });
   }

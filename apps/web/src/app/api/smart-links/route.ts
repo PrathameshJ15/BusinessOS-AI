@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { validateSmartSlug, validateDestination } from '@/lib/smart-links';
 import { SmartLinkDestinationType } from '@businessos/shared';
@@ -11,9 +11,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const links = await prisma.smartLink.findMany({
       where: { organizationId: user.organizationId },
@@ -71,6 +69,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ links });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/smart-links] Error:', error);
     return NextResponse.json({ error: 'Failed to retrieve smart links.' }, { status: 500 });
   }
@@ -80,9 +81,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -200,6 +199,9 @@ export async function POST(request: NextRequest) {
       message: 'Smart link created successfully.',
     }, { status: 201 });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/smart-links] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to create smart link.' },

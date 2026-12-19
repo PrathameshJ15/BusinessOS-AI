@@ -146,6 +146,10 @@ export const ChatMessageContent: React.FC<ChatMessageContentProps> = ({
   className = '',
 }) => {
   const hasDevanagari = useMemo(() => containsDevanagari(content), [content]);
+  const blocks = useMemo(
+    () => (role === 'user' ? [] : parseMessageBlocks(content)),
+    [content, role]
+  );
 
   // Typography styles:
   // - font-multilingual applies Plus Jakarta Sans for Latin characters and Noto Sans Devanagari for Devanagari
@@ -162,8 +166,6 @@ export const ChatMessageContent: React.FC<ChatMessageContentProps> = ({
       </div>
     );
   }
-
-  const blocks = useMemo(() => parseMessageBlocks(content), [content]);
 
   // If there are no structural markdown blocks, render with whitespace-pre-wrap
   if (blocks.length === 1 && blocks[0].type === 'p') {

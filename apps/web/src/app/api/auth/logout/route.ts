@@ -9,35 +9,26 @@ export async function POST() {
     message: 'Authentication session successfully cleared.',
   });
 
-  // Explicitly clear all authentication and tracking cookies
-  response.cookies.set('saarthi_user_email', '', {
-    path: '/',
-    maxAge: 0,
-    httpOnly: false,
-    sameSite: 'lax',
-  });
+  // Clear NextAuth cookies and any legacy auth cookies
+  const cookiesToClear = [
+    { name: 'saarthi_user_email', httpOnly: false, secure: false },
+    { name: 'next-auth.session-token', httpOnly: true, secure: false },
+    { name: '__Secure-next-auth.session-token', httpOnly: true, secure: true },
+    { name: 'next-auth.csrf-token', httpOnly: true, secure: false },
+    { name: '__Host-next-auth.csrf-token', httpOnly: true, secure: true },
+    { name: 'next-auth.callback-url', httpOnly: true, secure: false },
+    { name: '__Secure-next-auth.callback-url', httpOnly: true, secure: true },
+  ];
 
-  response.cookies.set('next-auth.session-token', '', {
-    path: '/',
-    maxAge: 0,
-    httpOnly: true,
-    sameSite: 'lax',
-  });
-
-  response.cookies.set('__Secure-next-auth.session-token', '', {
-    path: '/',
-    maxAge: 0,
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-  });
-
-  response.cookies.set('next-auth.csrf-token', '', {
-    path: '/',
-    maxAge: 0,
-    httpOnly: true,
-    sameSite: 'lax',
-  });
+  for (const c of cookiesToClear) {
+    response.cookies.set(c.name, '', {
+      path: '/',
+      maxAge: 0,
+      httpOnly: c.httpOnly,
+      secure: c.secure,
+      sameSite: 'lax',
+    });
+  }
 
   return response;
 }

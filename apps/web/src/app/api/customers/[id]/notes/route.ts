@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { mockNotes } from '@businessos/database';
 
@@ -10,9 +10,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const { id } = params;
     if (!id) {
@@ -49,6 +47,9 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
     return NextResponse.json(persistedNotes);
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/customers/:id/notes] Error:', error);
     return NextResponse.json({ error: 'Failed to fetch customer notes.' }, { status: 500 });
   }
@@ -58,9 +59,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const { id } = params;
     if (!id) {
@@ -107,6 +106,9 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
     return NextResponse.json(note, { status: 201 });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/customers/:id/notes] Error:', error);
     return NextResponse.json({ error: 'Failed to save customer note.' }, { status: 500 });
   }

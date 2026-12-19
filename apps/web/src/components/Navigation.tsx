@@ -86,44 +86,26 @@ const SidebarContent: React.FC<{ isMobile?: boolean; onClose?: () => void }> = (
         )}
       </div>
 
-      {/* Account & Role Switcher Widget */}
+      {/* Account & Role Info Card */}
       <div className="mx-3 my-3 p-2.5 bg-zinc-950/60 rounded-xl border border-zinc-800/80 space-y-2">
         <div className="flex items-center justify-between text-xs text-zinc-400 font-medium px-1">
           <span className="flex items-center gap-1">
             <UserCheck className="w-3 h-3 text-emerald-400" />
             {t('nav.accountContext', 'Account Context')}
           </span>
-        </div>
-        <select
-          value={session.userEmail}
-          onChange={(e) => switchAccount(e.target.value)}
-          className="w-full text-[11px] font-semibold bg-zinc-900 text-zinc-200 border border-zinc-800 rounded-lg p-1.5 focus:outline-none focus:border-emerald-500 cursor-pointer"
-        >
-          <option value="prathamesh@test.com">Account A: Prathamesh</option>
-          <option value="krushna@test.com">Account B: Krushna</option>
-          <option value="admin@test.com">Account C: Admin</option>
-          <option value="ananya@luminaluxe.com">Account D: Ananya Verma</option>
-        </select>
-
-        <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1 px-1">
-          <span>{t('nav.activeRole', 'Active Role')}</span>
           <span className="font-mono text-[10px] text-emerald-400 uppercase font-bold">{session.role}</span>
         </div>
-        <div className="grid grid-cols-3 gap-1 bg-zinc-900 p-1 rounded-lg border border-zinc-800">
-          {(['OWNER', 'MANAGER', 'STAFF'] as Role[]).map((r) => (
-            <button
-              key={r}
-              onClick={() => setRole(r)}
-              className={`py-1 text-[10px] font-semibold rounded-md transition-all ${
-                session.role === r
-                  ? 'bg-emerald-600 text-white shadow'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
-              }`}
-            >
-              {r === 'OWNER' ? t('nav.owner', 'Owner') : r === 'MANAGER' ? t('nav.manager', 'Mgr') : t('nav.staff', 'Staff')}
-            </button>
-          ))}
+        <div className="px-1.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-lg">
+          <p className="text-[11px] font-semibold text-zinc-200 truncate">{session.userName || 'Signed in'}</p>
+          <p className="text-[10px] text-zinc-400 truncate">{session.userEmail}</p>
         </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full py-1.5 text-[10px] font-semibold text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors"
+        >
+          Switch Account / Sign Out
+        </button>
       </div>
 
       {/* Main Navigation Links */}
@@ -228,21 +210,21 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({ onOpenMobileNav }) => {
 
   const fetchNotifications = async () => {
     try {
-      const res = await fetch('/api/notifications', {
-        headers: { 'x-saarthi-user-email': session.userEmail },
-      });
+      const res = await fetch('/api/notifications');
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) setNotifications(data);
       }
     } catch {
-      // Fallback
+      // Non-fatal
     }
   };
 
   useEffect(() => {
-    fetchNotifications();
-  }, [session.userEmail]);
+    if (session.userId) {
+      fetchNotifications();
+    }
+  }, [session.userId]);
 
   const handleMarkAllRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -251,7 +233,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({ onOpenMobileNav }) => {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ all: true }),
       });
@@ -265,7 +246,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({ onOpenMobileNav }) => {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ id }),
       });

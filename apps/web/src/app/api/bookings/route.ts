@@ -1,56 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { mockStaff, mockBookings, mockServices } from '@businessos/database';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 // ─── GET /api/bookings — Fetch organization appointments, services & staff ──
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
-    let bookings: any[] = [];
-    let services: any[] = [];
-    let staff: any[] = [];
-
-    try {
-      [bookings, services, staff] = await Promise.all([
-        prisma.booking.findMany({
-          where: { organizationId: user.organizationId },
-          orderBy: { startTime: 'asc' },
-        }),
-        prisma.service.findMany({
-          where: { organizationId: user.organizationId },
-          orderBy: { name: 'asc' },
-        }),
-        prisma.staff.findMany({
-          where: { organizationId: user.organizationId },
-          orderBy: { name: 'asc' },
-        }),
-      ]);
-    } catch (dbErr) {
-      console.warn('[GET /api/bookings] Database fallback triggered:', dbErr);
-    }
-
-    if (!bookings || bookings.length === 0) {
-      bookings = mockBookings.map((b) => ({ ...b, organizationId: user.organizationId }));
-    }
-    if (!services || services.length === 0) {
-      services = mockServices.map((s) => ({ ...s, organizationId: user.organizationId }));
-    }
-    if (!staff || staff.length === 0) {
-      staff = mockStaff.map((st) => ({ ...st, organizationId: user.organizationId }));
-    }
+    const [bookings, services, staff] = await Promise.all([
+      prisma.booking.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { startTime: 'asc' },
+      }),
+      prisma.service.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.staff.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
 
     return NextResponse.json({ bookings, services, staff });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/bookings] Error:', error);
-    return NextResponse.json({ bookings: mockBookings, services: mockServices, staff: mockStaff });
+    return NextResponse.json({ error: 'Failed to load bookings.' }, { status: 500 });
   }
 }
 
@@ -58,84 +40,59 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
-    let body: any;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
-    }
-
-    if (!body.customerName || !body.serviceId) {
+    const body = await request.json().catch(() => null);
+    if (!body?.customerName || !body?.serviceId) {
       return NextResponse.json({ error: 'Customer name and service offering are required.' }, { status: 400 });
     }
 
-    // Resolve Service Offering
     const service = await prisma.service.findFirst({
       where: { id: body.serviceId, organizationId: user.organizationId },
     });
 
-    const serviceName = service?.name || body.serviceName || 'Standard Service';
-    const totalAmount = body.totalAmount !== undefined ? Number(body.totalAmount) : (service?.price || 1499);
-    const durationMinutes = service?.durationMinutes || 60;
-
-    // Resolve Staff Member
-    let resolvedStaffId = body.staffId;
-    let resolvedStaffName = body.staffName;
-
-    if (resolvedStaffId) {
-      const dbStaff = await prisma.staff.findFirst({
-        where: { id: resolvedStaffId, organizationId: user.organizationId },
-      });
-      if (dbStaff) {
-        resolvedStaffName = dbStaff.name;
-      }
+    if (!service) {
+      return NextResponse.json({ error: 'Selected service not found in this workspace.' }, { status: 404 });
     }
 
-    if (!resolvedStaffId || !resolvedStaffName) {
-      const firstStaff = await prisma.staff.findFirst({
+    const totalAmount = body.totalAmount !== undefined ? Number(body.totalAmount) : service.price;
+    const durationMinutes = service.durationMinutes || 60;
+
+    let staffMember = body.staffId
+      ? await prisma.staff.findFirst({
+          where: { id: body.staffId, organizationId: user.organizationId },
+        })
+      : null;
+
+    if (!staffMember) {
+      staffMember = await prisma.staff.findFirst({
         where: { organizationId: user.organizationId, isAvailable: true },
       });
-      resolvedStaffId = firstStaff?.id || 'stf-1';
-      resolvedStaffName = firstStaff?.name || 'Priya Patel';
     }
 
-    // Parse Appointment Timestamps
-    let startDateTime: Date;
-    if (body.startTime) {
-      startDateTime = new Date(body.startTime);
-      if (isNaN(startDateTime.getTime())) {
-        startDateTime = new Date();
-      }
-    } else {
-      startDateTime = new Date();
+    const resolvedStaffId = staffMember?.id || 'unassigned';
+    const resolvedStaffName = staffMember?.name || 'Unassigned';
+
+    let startDateTime = body.startTime ? new Date(body.startTime) : new Date();
+    if (isNaN(startDateTime.getTime())) {
+      return NextResponse.json({ error: 'Invalid appointment startTime.' }, { status: 400 });
     }
 
-    let endDateTime: Date;
-    if (body.endTime) {
-      endDateTime = new Date(body.endTime);
-      if (isNaN(endDateTime.getTime())) {
-        endDateTime = new Date(startDateTime.getTime() + durationMinutes * 60 * 1000);
-      }
-    } else {
+    let endDateTime = body.endTime
+      ? new Date(body.endTime)
+      : new Date(startDateTime.getTime() + durationMinutes * 60 * 1000);
+    if (isNaN(endDateTime.getTime()) || endDateTime <= startDateTime) {
       endDateTime = new Date(startDateTime.getTime() + durationMinutes * 60 * 1000);
     }
 
-    // ─── Slot Conflict Detection ──────────────────────────────────────────
-    // Prevent double-booking for the same staff member within the same organization
-    try {
+    // Slot conflict detection for assigned staff within the same organization
+    if (resolvedStaffId !== 'unassigned') {
       const conflict = await prisma.booking.findFirst({
         where: {
           organizationId: user.organizationId,
           staffId: resolvedStaffId,
           status: { notIn: ['CANCELLED', 'REJECTED'] },
-          AND: [
-            { startTime: { lt: endDateTime } },
-            { endTime: { gt: startDateTime } },
-          ],
+          AND: [{ startTime: { lt: endDateTime } }, { endTime: { gt: startDateTime } }],
         },
       });
 
@@ -150,66 +107,47 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         );
       }
+    }
 
-      // Create the booking in DB
-      const booking = await prisma.booking.create({
-        data: {
-          organizationId: user.organizationId,
-          customerId: body.customerId || 'cust-101',
-          customerName: body.customerName.trim(),
-          customerPhone: body.customerPhone?.trim() || '+91 90000 00000',
-          serviceId: body.serviceId,
-          serviceName,
-          staffId: resolvedStaffId,
-          staffName: resolvedStaffName,
-          startTime: startDateTime,
-          endTime: endDateTime,
-          status: body.status || 'CONFIRMED',
-          paymentStatus: body.paymentStatus || 'UNPAID',
-          totalAmount,
-          notes: body.notes?.trim() || 'Booked via Saarthi AI Smart Scheduler',
-        },
-      });
-
-      // If customer exists in DB, update their visit count and last activity
-      if (body.customerId) {
-        try {
-          await prisma.customer.updateMany({
-            where: { id: body.customerId, organizationId: user.organizationId },
-            data: {
-              totalBookings: { increment: 1 },
-              lastActivityAt: new Date(),
-            },
-          });
-        } catch (custErr) {
-          console.error('[POST /api/bookings] Customer update non-fatal error:', custErr);
-        }
-      }
-
-      return NextResponse.json(booking, { status: 201 });
-    } catch (dbErr: any) {
-      console.warn('[POST /api/bookings] DB error, creating in-memory booking object:', dbErr?.message);
-      const fallbackBooking = {
-        id: `bk-${Date.now()}`,
+    const customerId = body.customerId ? String(body.customerId) : '';
+    const booking = await prisma.booking.create({
+      data: {
         organizationId: user.organizationId,
-        customerId: body.customerId || 'cust-101',
-        customerName: body.customerName.trim(),
-        customerPhone: body.customerPhone?.trim() || '+91 90000 00000',
-        serviceId: body.serviceId,
-        serviceName,
+        customerId,
+        customerName: String(body.customerName).trim(),
+        customerPhone: body.customerPhone ? String(body.customerPhone).trim() : '',
+        serviceId: service.id,
+        serviceName: service.name,
         staffId: resolvedStaffId,
         staffName: resolvedStaffName,
-        startTime: startDateTime.toISOString(),
-        endTime: endDateTime.toISOString(),
+        startTime: startDateTime,
+        endTime: endDateTime,
         status: body.status || 'CONFIRMED',
         paymentStatus: body.paymentStatus || 'UNPAID',
         totalAmount,
         notes: body.notes?.trim() || 'Booked via Saarthi AI Smart Scheduler',
-        createdAt: new Date().toISOString(),
-      };
-      return NextResponse.json(fallbackBooking, { status: 201 });
+      },
+    });
+
+    if (customerId) {
+      await prisma.customer
+        .updateMany({
+          where: { id: customerId, organizationId: user.organizationId },
+          data: {
+            totalBookings: { increment: 1 },
+            lastActivityAt: new Date(),
+          },
+        })
+        .catch((custErr) => {
+          console.error('[POST /api/bookings] Customer update non-fatal error:', custErr);
+        });
     }
+
+    return NextResponse.json(booking, { status: 201 });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/bookings] Error:', error);
     return NextResponse.json({ error: 'Failed to create booking appointment.' }, { status: 500 });
   }
@@ -219,34 +157,31 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
-    let body: any;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
-    }
-
-    const { id, paymentStatus, status } = body;
-    if (!id) {
+    const body = await request.json().catch(() => null);
+    if (!body?.id) {
       return NextResponse.json({ error: 'Booking ID is required.' }, { status: 400 });
     }
 
     const updated = await prisma.booking.updateMany({
-      where: { id, organizationId: user.organizationId },
+      where: { id: body.id, organizationId: user.organizationId },
       data: {
-        ...(paymentStatus && { paymentStatus }),
-        ...(status && { status }),
+        ...(body.paymentStatus && { paymentStatus: body.paymentStatus }),
+        ...(body.status && { status: body.status }),
       },
     });
 
+    if (updated.count === 0) {
+      return NextResponse.json({ error: 'Booking not found.' }, { status: 404 });
+    }
+
     return NextResponse.json({ success: true, count: updated.count });
-  } catch (error: any) {
+  } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/bookings] Error:', error);
-    return NextResponse.json({ error: error.message || 'Failed to update booking.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update booking.' }, { status: 500 });
   }
 }
-

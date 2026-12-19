@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { getBusinessForUser } from '@/lib/data/business';
 import { buildSaarthiSystemPrompt, detectLanguageFromText, SAARTHI_MASTER_SYSTEM_PROMPT } from '@businessos/ai';
 
@@ -222,9 +222,7 @@ Let me know if you would like me to draft marketing copy, analyze customer reten
 export async function POST(request: NextRequest) {
   try {
     // 1. Authenticate
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     // 2. Parse and validate request
     let body: { message?: string; conversationId?: string; preferredLanguage?: string };
@@ -572,6 +570,9 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[Saarthi AI] Error:', error);
     return NextResponse.json(
       { error: 'Something went wrong. Please try again.' },

@@ -93,7 +93,6 @@ export default function SettingsPage() {
       setLoadingUsage(true);
       try {
         const res = await fetch('/api/usage', {
-          headers: { 'x-saarthi-user-email': session.userEmail },
         });
         if (res.ok) {
           const data = await res.json();
@@ -113,7 +112,6 @@ export default function SettingsPage() {
       setLoadingBiz(true);
       try {
         const res = await fetch('/api/business', {
-          headers: { 'x-saarthi-user-email': session.userEmail },
         });
         if (res.ok) {
           const data = await res.json();
@@ -147,7 +145,6 @@ export default function SettingsPage() {
       setLoadingWa(true);
       try {
         const res = await fetch('/api/whatsapp/settings', {
-          headers: { 'x-saarthi-user-email': session.userEmail },
         });
         if (res.ok) {
           const data = await res.json();
@@ -178,7 +175,6 @@ export default function SettingsPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({
           phoneNumber: waPhone,

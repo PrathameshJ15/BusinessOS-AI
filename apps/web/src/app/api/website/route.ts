@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { mockWebsite } from '@businessos/database';
 import { Website, WebsiteBlock } from '@businessos/shared';
@@ -16,9 +16,7 @@ export { parseStoredBlocks, serializeStoredBlocks };
 
 export async function GET(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let site = await prisma.website.findFirst({
       where: { organizationId: user.organizationId },
@@ -42,7 +40,23 @@ export async function GET(request: NextRequest) {
     }
 
     if (!site) {
-      return NextResponse.json(mockWebsite);
+      const baseSlug = (user.organizationName || 'workspace')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 28) || 'workspace';
+      const uniqueSlug = `${baseSlug}-${user.organizationId.slice(-6).toLowerCase()}`;
+      site = await prisma.website.create({
+        data: {
+          organizationId: user.organizationId,
+          domainName: `${uniqueSlug}.businessos.app`,
+          subdomain: uniqueSlug,
+          isPublished: false,
+          themeColor: '#059669',
+          fontFamily: 'Plus Jakarta Sans',
+        },
+      });
     }
 
     const blocks = parseStoredBlocks(site.fontFamily);
@@ -71,6 +85,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(fullWebsite);
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/website] Error:', error);
     return NextResponse.json({ error: 'Failed to retrieve website data.' }, { status: 500 });
   }
@@ -80,9 +97,7 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -157,6 +172,9 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json(fullWebsite);
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/website] Error:', error);
     return NextResponse.json({ error: 'Failed to update website.' }, { status: 500 });
   }

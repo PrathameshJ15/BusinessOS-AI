@@ -55,7 +55,6 @@ export default function BusinessOnboardingPage() {
     async function checkStatus() {
       try {
         const res = await fetch('/api/onboarding', {
-          headers: { 'x-saarthi-user-email': session.userEmail },
         });
         if (res.ok) {
           const data = await res.json();
@@ -103,7 +102,6 @@ export default function BusinessOnboardingPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({
           name: name.trim(),

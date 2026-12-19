@@ -1,62 +1,114 @@
+import crypto from 'node:crypto';
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthSession } from '@businessos/auth';
+
+const VALID_ROLES = new Set(['OWNER', 'MANAGER', 'STAFF']);
+
+function base64UrlDecode(input: string): string {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64').toString('utf8');
+}
+
+function base64UrlEncode(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+export function signJwtHs256(payload: Record<string, any>, secret: string, expiresInSeconds = 86400): string {
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const now = Math.floor(Date.now() / 1000);
+  const body = base64UrlEncode(
+    JSON.stringify({
+      ...payload,
+      iat: now,
+      exp: now + expiresInSeconds,
+    })
+  );
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`${header}.${body}`)
+    .digest();
+  return `${header}.${body}.${base64UrlEncode(sig)}`;
+}
+
+export function verifyJwtHs256(token: string, secret: string): Record<string, any> | null {
+  if (!token || !secret) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+
+  try {
+    const header = JSON.parse(base64UrlDecode(headerB64));
+    if (header?.alg !== 'HS256') return null;
+
+    const expectedSig = base64UrlEncode(
+      crypto.createHmac('sha256', secret).update(`${headerB64}.${payloadB64}`).digest()
+    );
+
+    const actualBuf = Buffer.from(sigB64, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+      return null;
+    }
+
+    const payload = JSON.parse(base64UrlDecode(payloadB64));
+    const now = Math.floor(Date.now() / 1000);
+    if (typeof payload.exp === 'number' && payload.exp < now) {
+      return null;
+    }
+
+    return payload;
+  } catch {
+    return null;
+  }
+}
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
     const authHeader = request.headers?.authorization || request.headers?.Authorization;
-    const userEmailHeader = request.headers?.['x-saarthi-user-email'];
-    const sessionHeader = request.headers?.['x-saarthi-session'];
 
-    // 1. Bearer Token Authentication
-    if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7).trim();
-      if (!token || token === 'invalid' || token === 'expired') {
-        throw new UnauthorizedException('Authentication token invalid or expired.');
-      }
-
-      // Valid session mapped from token
-      const session: AuthSession = {
-        userId: 'usr-1',
-        userName: 'Ananya Verma',
-        userEmail: 'ananya@luminaluxe.com',
-        organizationId: 'org-lumina-101',
-        organizationName: 'Lumina Luxe Spa & Salon',
-        role: 'OWNER',
-      };
-      request.user = session;
-      return true;
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      throw new UnauthorizedException('Authentication token missing.');
     }
 
-    // 2. User Email Header Authentication (Internal service & Next.js proxy)
-    if (userEmailHeader && typeof userEmailHeader === 'string') {
-      const email = userEmailHeader.trim().toLowerCase();
-      const role = email.includes('manager') ? 'MANAGER' : email.includes('staff') ? 'STAFF' : 'OWNER';
-      const session: AuthSession = {
-        userId: `usr-${email.split('@')[0]}`,
-        userName: email.split('@')[0],
-        userEmail: email,
-        organizationId: 'org-lumina-101',
-        organizationName: 'Lumina Luxe Spa & Salon',
-        role,
-      };
-      request.user = session;
-      return true;
+    const token = authHeader.substring(7).trim();
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      throw new UnauthorizedException('Server JWT secret is not configured.');
     }
 
-    // 3. Serialized AuthSession header
-    if (sessionHeader) {
-      try {
-        const parsed = typeof sessionHeader === 'string' ? JSON.parse(sessionHeader) : sessionHeader;
-        if (parsed?.organizationId && parsed?.userId) {
-          request.user = parsed;
-          return true;
-        }
-      } catch {}
+    const payload = verifyJwtHs256(token, secret);
+    if (!payload) {
+      throw new UnauthorizedException('Authentication token invalid or expired.');
     }
 
-    // 4. Reject unauthenticated requests
-    throw new UnauthorizedException('Authentication token missing or invalid session context.');
+    const userId = payload.userId || payload.sub;
+    const organizationId = payload.organizationId;
+    const userEmail = payload.userEmail || payload.email;
+    const role = payload.role;
+
+    if (!userId || !organizationId || !userEmail || !VALID_ROLES.has(role)) {
+      throw new UnauthorizedException('Authentication token missing required tenant claims.');
+    }
+
+    const session: AuthSession = {
+      userId,
+      userName: payload.userName || payload.name || userEmail.split('@')[0],
+      userEmail,
+      organizationId,
+      organizationName: payload.organizationName || 'Workspace',
+      role,
+    };
+
+    request.user = session;
+    return true;
   }
 }

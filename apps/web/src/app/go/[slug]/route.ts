@@ -5,13 +5,24 @@ import { validateDestination } from '@/lib/smart-links';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderErrorPage(title: string, message: string, status: number = 404): NextResponse {
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${title} — Saarthi AI</title>
+  <title>${safeTitle} — Saarthi AI</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -74,8 +85,8 @@ function renderErrorPage(title: string, message: string, status: number = 404): 
 <body>
   <div class="card">
     <div class="badge">${status === 404 ? '404 NOT FOUND' : 'LINK UNAVAILABLE'}</div>
-    <h1>${title}</h1>
-    <p>${message}</p>
+    <h1>${safeTitle}</h1>
+    <p>${safeMessage}</p>
     <a href="/" class="btn">Return to Home</a>
   </div>
 </body>
@@ -83,7 +94,10 @@ function renderErrorPage(title: string, message: string, status: number = 404): 
 
   return new NextResponse(html, {
     status,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
 
@@ -103,7 +117,6 @@ export async function GET(
 
     const cleanSlug = slug.toLowerCase().trim();
 
-    // 1. Look up link in Neon database
     const link = await prisma.smartLink.findUnique({
       where: { slug: cleanSlug },
       include: {
@@ -121,7 +134,6 @@ export async function GET(
       );
     }
 
-    // 2. Check if link is paused / disabled
     if (!link.isActive) {
       return renderErrorPage(
         'Link Currently Inactive',
@@ -130,7 +142,6 @@ export async function GET(
       );
     }
 
-    // 3. Check expiration
     if (link.expiresAt && new Date(link.expiresAt).getTime() < Date.now()) {
       return renderErrorPage(
         'Link Expired',
@@ -139,7 +150,6 @@ export async function GET(
       );
     }
 
-    // 4. Validate destination security
     const destValidation = validateDestination(link.destinationType as any, link.destinationValue);
     if (!destValidation.isValid) {
       return renderErrorPage(
@@ -149,10 +159,8 @@ export async function GET(
       );
     }
 
-    // 5. Track Click & Increment Counter
     const referer = request.headers.get('referer')?.slice(0, 200) || null;
 
-    // Asynchronously record event & increment total clicks
     await Promise.allSettled([
       prisma.smartLinkEvent.create({
         data: {
@@ -169,13 +177,11 @@ export async function GET(
       }),
     ]);
 
-    // 6. Resolve Destination URL
     let destination = destValidation.destinationUrl;
     if (destination.startsWith('/')) {
       destination = `${request.nextUrl.origin}${destination}`;
     }
 
-    // 7. Temporary Redirect (307)
     return NextResponse.redirect(destination, {
       status: 307,
       headers: {

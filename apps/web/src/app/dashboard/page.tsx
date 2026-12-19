@@ -54,7 +54,6 @@ export default function BusinessDashboard() {
     setLoadingStats(true);
     try {
       const res = await fetch('/api/dashboard', {
-        headers: { 'x-saarthi-user-email': session.userEmail },
       });
       if (res.ok) {
         const data = await res.json();
@@ -141,7 +140,6 @@ export default function BusinessDashboard() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ id: task.id, status: nextStatus }),
       });

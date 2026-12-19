@@ -122,27 +122,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dict = dictionaries[language] || dictionaries.en;
 
   const [session, setSession] = useState<AuthSession>({
-    userId: 'usr-prathamesh',
-    userName: 'Prathamesh',
-    userEmail: 'prathamesh@test.com',
-    organizationId: mockOrganization.id,
-    organizationName: mockOrganization.name,
-    role: 'OWNER',
+    userId: '',
+    userName: '',
+    userEmail: '',
+    organizationId: '',
+    organizationName: 'Workspace',
+    role: 'STAFF',
   });
 
-  const [customers, setCustomers] = useState<Customer[]>(mockCustomers);
-  const [leads, setLeads] = useState<Lead[]>(mockLeads);
-  const [bookings, setBookings] = useState<Booking[]>(mockBookings);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [services, setServices] = useState<Service[]>(mockServices);
-  const [staff, setStaff] = useState<Staff[]>(mockStaff);
-  const [website, setWebsite] = useState<Website>(mockWebsite);
-  const [invoices, setInvoices] = useState<Invoice[]>(mockInvoices);
-  const [subscription, setSubscription] = useState<any>(mockSubscription);
-  const [integrations, setIntegrations] = useState<any[]>(mockIntegrations);
-  const [notes, setNotes] = useState<Note[]>(mockNotes);
-  const [activities, setActivities] = useState<CustomerActivity[]>(mockCustomerActivities);
+  const [services, setServices] = useState<Service[]>([]);
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [website, setWebsite] = useState<Website>({
+    id: '',
+    organizationId: '',
+    domainName: '',
+    subdomain: '',
+    isPublished: false,
+    themeColor: '#059669',
+    fontFamily: 'Plus Jakarta Sans',
+    updatedAt: '',
+    pages: [{ id: 'home', title: 'Home', slug: '/', isPublished: false, metaDescription: '', blocks: [] }],
+  });
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [subscription, setSubscription] = useState<any>(null);
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [activities, setActivities] = useState<CustomerActivity[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -276,7 +286,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const t = getInitialTheme();
     setTheme(t);
     setHasMounted(true);
-    refreshData();
+    const path = typeof window !== 'undefined' ? window.location.pathname : '';
+    const isProtected = path.startsWith('/dashboard') || path === '/onboarding' || path === '/pay';
+    if (isProtected) {
+      refreshData();
+    } else {
+      setIsLoading(false);
+    }
   }, [refreshData]);
 
   useEffect(() => {
@@ -293,32 +309,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
-  const switchAccount = async (email: string) => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/user/switch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setSession({
-          userId: data.user.id,
-          userName: data.user.name,
-          userEmail: data.user.email,
-          organizationId: data.user.organizationId || mockOrganization.id,
-          organizationName: mockOrganization.name,
-          role: data.user.role || 'OWNER',
-        });
-        addToast({ type: 'success', title: 'Account Switched', message: `Active user set to ${data.user.name} (${data.user.email})` });
-        await refreshData();
-      }
-    } catch {
-      addToast({ type: 'error', title: 'Switch Error', message: 'Failed to switch user account.' });
-    } finally {
-      setIsLoading(false);
-    }
+  const switchAccount = async (_email: string) => {
+    addToast({ type: 'info', title: 'Re-authentication Required', message: 'Please sign out to switch accounts.' });
   };
 
   const updateUserSettings = async (data: { name?: string; email?: string; image?: string; phone?: string }) => {
@@ -327,7 +319,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(data),
       });
@@ -356,7 +347,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(data),
       });
@@ -378,9 +368,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const setRole = (role: Role) => {
-    setSession((prev) => ({ ...prev, role }));
-    addToast({ type: 'info', title: 'Role Switched', message: `Active session mode changed to ${role}` });
+  const setRole = (_role: Role) => {
+    addToast({ type: 'info', title: 'Role Managed by Workspace', message: 'Roles are enforced server-side from your membership.' });
   };
 
   const canAccess = (permission: Permission) => hasPermission(session.role, permission);
@@ -438,7 +427,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(bookingData),
       });
@@ -498,7 +486,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(serviceData),
       });
@@ -538,7 +525,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(staffData),
       });
@@ -579,7 +565,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(leadData),
       });
@@ -663,7 +648,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(content),
       });
@@ -687,7 +671,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ isPublished: nextState }),
       });
@@ -720,7 +703,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ responseText }),
       });
@@ -758,7 +740,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-saarthi-user-email': session.userEmail,
       },
       body: JSON.stringify({
         amount,
@@ -790,7 +771,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ plan, amount }),
       });
@@ -817,7 +797,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify(payload),
       });
@@ -882,7 +861,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ provider, status: newStatus }),
       });
@@ -917,7 +895,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ content }),
       });
@@ -944,7 +921,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          'x-saarthi-user-email': session.userEmail,
         },
         body: JSON.stringify({ stage: newStage }),
       });

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
@@ -9,9 +9,7 @@ export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -94,6 +92,9 @@ Guidelines:
           draft = json.choices?.[0]?.message?.content?.trim() || '';
         }
       } catch (err) {
+    if (isUnauthorizedError(err)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
         console.warn('[POST /api/ai/whatsapp-draft] External Groq call failed, using fallback:', err);
       }
     }
@@ -167,6 +168,9 @@ Guidelines:
       businessName,
     });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/ai/whatsapp-draft] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to generate WhatsApp message draft.' },

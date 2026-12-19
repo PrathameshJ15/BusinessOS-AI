@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createBusinessForUser, getBusinessForUser } from '@/lib/data/business';
 
@@ -10,9 +10,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const dbUser = await prisma.user.findUnique({
       where: { id: user.id },
@@ -26,6 +24,9 @@ export async function GET(request: NextRequest) {
       business,
     });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/onboarding] Error:', error);
     return NextResponse.json({ error: 'Failed to check onboarding status.' }, { status: 500 });
   }
@@ -35,9 +36,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -86,6 +85,9 @@ export async function POST(request: NextRequest) {
       business,
     }, { status: 201 });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/onboarding] Error:', error);
     return NextResponse.json({ error: 'Failed to save business onboarding details.' }, { status: 500 });
   }

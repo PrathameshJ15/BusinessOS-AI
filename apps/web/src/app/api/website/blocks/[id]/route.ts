@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { parseStoredBlocks, serializeStoredBlocks } from '@/lib/website-storage';
 import { WebsiteBlock } from '@businessos/shared';
@@ -14,9 +14,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     const resolvedParams = await Promise.resolve(context.params);
     const id = resolvedParams?.id;
@@ -74,6 +72,9 @@ export async function PATCH(
       block: blocks[blockIndex],
     });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[PATCH /api/website/blocks/[id]] Error:', error);
     return NextResponse.json({ error: 'Failed to update website block.' }, { status: 500 });
   }

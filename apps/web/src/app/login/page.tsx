@@ -2,12 +2,12 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { signIn, signOut, useSession } from 'next-auth/react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Logo } from '@/components/Logo';
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { useApp } from '@/context/AppContext';
-import { PRIMARY_MOCK_USERS, MockAuthUser, registerMockUser } from '@/lib/mock-users';
+import { PRIMARY_MOCK_USERS, MockAuthUser } from '@/lib/mock-users';
 import {
   Sparkles,
   ArrowRight,
@@ -25,8 +25,9 @@ import {
   Copy,
   Check,
   Mail,
-  Zap,
 } from 'lucide-react';
+
+const IS_DEV = process.env.NODE_ENV !== 'production';
 
 function GoogleIcon({ className = 'w-5 h-5' }: { className?: string }) {
   return (
@@ -51,25 +52,28 @@ function GoogleIcon({ className = 'w-5 h-5' }: { className?: string }) {
   );
 }
 
+function getSafeCallbackUrl(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
+    return '/dashboard';
+  }
+  return raw;
+}
+
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const errorParam = searchParams.get('error');
   const modeParam = searchParams.get('mode');
-  const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
+  const callbackUrl = getSafeCallbackUrl(searchParams.get('callbackUrl'));
 
   const { t } = useApp();
   const { data: session, status } = useSession();
 
-  // Top Auth Mode: 'signup' (Create Account) | 'signin' (Sign In)
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signin');
-
-  // Sign In Sub-Tab: 'password' | 'google'
-  const [activeSignInTab, setActiveSignInTab] = useState<'password' | 'google'>('password');
+  const [googleAvailable, setGoogleAvailable] = useState(true);
 
   // Sign In Form State
-  const [username, setUsername] = useState('owner');
-  const [password, setPassword] = useState('Password@123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -87,7 +91,6 @@ function LoginForm() {
   const [quickLoginLoadingUser, setQuickLoginLoadingUser] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Sync mode parameter from URL
   useEffect(() => {
     if (modeParam === 'signup') {
       setAuthMode('signup');
@@ -96,10 +99,21 @@ function LoginForm() {
     }
   }, [modeParam]);
 
+  useEffect(() => {
+    fetch('/api/auth/providers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          setGoogleAvailable(Boolean(data.google));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const handleCredentialsSignIn = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!username.trim() || !password) {
-      setFormError('Please enter both your username/email and password.');
+      setFormError('Please enter both your email/username and password.');
       return;
     }
 
@@ -120,16 +134,11 @@ function LoginForm() {
       }
 
       if (res?.ok) {
-        const matched = PRIMARY_MOCK_USERS.find(
-          (u) =>
-            u.username.toLowerCase() === username.trim().toLowerCase() ||
-            u.email.toLowerCase() === username.trim().toLowerCase()
-        );
-        const resolvedEmail = matched?.email || username.trim();
-        document.cookie = `saarthi_user_email=${resolvedEmail}; path=/; max-age=${86400 * 30}; SameSite=Lax`;
-
         window.location.href = callbackUrl;
+        return;
       }
+
+      setFormError('Sign in failed. Please check your credentials.');
     } catch (err: any) {
       setFormError(err?.message || 'Authentication failed. Please verify your credentials.');
     } finally {
@@ -144,7 +153,6 @@ function LoginForm() {
     setQuickLoginLoadingUser(user.id);
 
     try {
-      document.cookie = `saarthi_user_email=${user.email}; path=/; max-age=${86400 * 30}; SameSite=Lax`;
       const res = await signIn('credentials', {
         username: user.username,
         password: user.password,
@@ -154,8 +162,8 @@ function LoginForm() {
 
       if (res?.ok) {
         window.location.href = callbackUrl;
-      } else if (res?.error) {
-        setFormError(res.error.replace(/^Error:\s*/, ''));
+      } else {
+        setFormError((res?.error || 'Quick login failed.').replace(/^Error:\s*/, ''));
       }
     } catch (err: any) {
       setFormError(err?.message || 'Quick login failed.');
@@ -173,6 +181,10 @@ function LoginForm() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (!googleAvailable) {
+      setFormError('Google Sign-In is not configured on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.');
+      return;
+    }
     setIsGoogleLoading(true);
     setFormError(null);
     try {
@@ -191,8 +203,8 @@ function LoginForm() {
       return;
     }
 
-    if (signUpPassword.length < 6) {
-      setFormError('Password must be at least 6 characters.');
+    if (signUpPassword.length < 8) {
+      setFormError('Password must be at least 8 characters.');
       return;
     }
 
@@ -218,23 +230,70 @@ function LoginForm() {
         throw new Error(data.error || 'Failed to create account.');
       }
 
-      // Record cookie immediately
-      document.cookie = `saarthi_user_email=${normalizedEmail}; path=/; max-age=${86400 * 30}; SameSite=Lax`;
-
-      // Establish NextAuth session
-      await signIn('credentials', {
+      // Establish verified NextAuth JWT session
+      const signInRes = await signIn('credentials', {
         username: normalizedEmail,
         password: signUpPassword,
         callbackUrl: '/onboarding',
         redirect: false,
       });
 
-      // Redirect into the onboarding setup wizard
+      if (!signInRes?.ok || signInRes?.error) {
+        setAuthMode('signin');
+        setUsername(normalizedEmail);
+        throw new Error(
+          signInRes?.error?.replace(/^Error:\s*/, '') ||
+            'Account created, please sign in with your email and password.'
+        );
+      }
+
       window.location.href = '/onboarding';
     } catch (err: any) {
       setFormError(err?.message || 'Registration failed. Please try again.');
     } finally {
       setIsSigningUp(false);
+    }
+  };
+
+  const renderErrorDetails = (code: string) => {
+    switch (code) {
+      case 'SessionExpired':
+        return {
+          title: 'Session Expired',
+          body: 'Your session has expired. Please sign in again to access your workspace.',
+        };
+      case 'Unauthorized':
+        return {
+          title: 'Authentication Required',
+          body: 'You must sign in or register before accessing the dashboard and workspace modules.',
+        };
+      case 'OAuthSignin':
+      case 'OAuthCallback':
+      case 'OAuthCreateAccount':
+        return {
+          title: 'Google Sign-In Error',
+          body: 'Unable to complete Google OAuth. Try again in the same browser tab with cookies enabled (use the exact same domain — e.g. localhost:3000, not 127.0.0.1 — and confirm your site callback URL is registered in Google Cloud Console).',
+        };
+      case 'AccessDenied':
+        return {
+          title: 'Access Denied',
+          body: 'Your Google account email must be verified or your sign-in was declined.',
+        };
+      case 'OAuthAccountNotLinked':
+        return {
+          title: 'Account Already Exists',
+          body: 'Please sign in with the same method you originally used for this email.',
+        };
+      case 'Configuration':
+        return {
+          title: 'OAuth Configuration Error',
+          body: 'Authentication configuration is incomplete on the server. Check GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, NEXTAUTH_SECRET, and NEXTAUTH_URL.',
+        };
+      default:
+        return {
+          title: 'Authentication Alert',
+          body: 'An error occurred during authentication. Please try again.',
+        };
     }
   };
 
@@ -261,34 +320,23 @@ function LoginForm() {
           <p className="mt-1.5 text-xs text-zinc-400 text-center max-w-sm">
             {authMode === 'signup'
               ? t('auth.signUpSubtitle', 'Create your intelligent business operating system in less than a minute.')
-              : t('auth.signInSubtitle', 'Enter your workspace credentials or select a mock user to access your AI operating system.')}
+              : t('auth.signInSubtitle', 'Continue with Google or sign in with your workspace email and password.')}
           </p>
         </div>
 
         {/* Global Error notification */}
-        {errorParam && (
-          <div className="mb-6 p-3.5 bg-red-950/50 border border-red-800/60 rounded-xl flex items-start gap-3 text-red-300 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-            <div>
-              <p className="font-semibold text-red-200">
-                {errorParam === 'SessionExpired'
-                  ? 'Session Expired'
-                  : errorParam === 'Unauthorized'
-                  ? 'Authentication Required'
-                  : 'Authentication Alert'}
-              </p>
-              <p className="text-[11px] text-red-300/90 mt-0.5">
-                {errorParam === 'OAuthSignin' || errorParam === 'OAuthCallback'
-                  ? 'Unable to connect to Google OAuth. You can log in instantly with your Username & Password below.'
-                  : errorParam === 'SessionExpired'
-                  ? 'Your session has expired. Please sign in again to access your workspace.'
-                  : errorParam === 'Unauthorized'
-                  ? 'You must sign in or register before accessing the dashboard and workspace modules.'
-                  : 'An error occurred during authentication. Please try again with your credentials.'}
-              </p>
+        {errorParam && (() => {
+          const info = renderErrorDetails(errorParam);
+          return (
+            <div className="mb-6 p-3.5 bg-red-950/50 border border-red-800/60 rounded-xl flex items-start gap-3 text-red-300 text-xs">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+              <div>
+                <p className="font-semibold text-red-200">{info.title}</p>
+                <p className="text-[11px] text-red-300/90 mt-0.5">{info.body}</p>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Active Session Notice Banner if user already has an active session */}
         {status === 'authenticated' && session?.user && (
@@ -314,7 +362,10 @@ function LoginForm() {
               </Link>
               <button
                 type="button"
-                onClick={() => signOut({ callbackUrl: '/login' })}
+                onClick={async () => {
+                  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+                  await signOut({ callbackUrl: '/login' });
+                }}
                 className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-xs font-medium transition-colors"
               >
                 Sign Out
@@ -326,7 +377,7 @@ function LoginForm() {
         {/* Primary Auth Card */}
         <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-7 shadow-2xl backdrop-blur-xl">
           {/* Top Auth Mode Switcher: Sign Up vs Sign In */}
-          <div className="grid grid-cols-2 p-1 bg-zinc-950/80 border border-zinc-800 rounded-xl mb-6 shadow-inner">
+          <div className="grid grid-cols-2 p-1 bg-zinc-950/80 border border-zinc-800 rounded-xl mb-5 shadow-inner">
             <button
               type="button"
               onClick={() => {
@@ -360,6 +411,48 @@ function LoginForm() {
             </button>
           </div>
 
+          {/* Primary Google OAuth Button (available on both Sign In & Sign Up) */}
+          <div className="mb-5">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={isGoogleLoading || !googleAvailable}
+              className="w-full py-3 px-4 bg-white hover:bg-zinc-100 text-zinc-900 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-3 shadow-md hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {isGoogleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-zinc-700" />
+                  <span>{t('auth.connectingGoogle', 'Connecting to Google...')}</span>
+                </>
+              ) : (
+                <>
+                  <GoogleIcon className="w-4 h-4" />
+                  <span>{t('auth.continueWithGoogle', 'Continue with Google')}</span>
+                </>
+              )}
+            </button>
+
+            <div className="mt-2.5 flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {googleAvailable
+                  ? 'Fast, secure Google OAuth 2.0 with isolated workspace provisioning.'
+                  : 'Google OAuth is not configured on this server.'}
+              </span>
+            </div>
+
+            <div className="relative my-5">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-zinc-800" />
+              </div>
+              <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
+                <span className="px-3 bg-zinc-900 text-zinc-500 font-semibold">
+                  or continue with email
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Inline Form Error */}
           {formError && (
             <div className="mb-4 p-3 bg-red-950/60 border border-red-800/80 rounded-xl flex items-start gap-2.5 text-red-300 text-xs animate-in fade-in slide-in-from-top-1">
@@ -371,12 +464,9 @@ function LoginForm() {
             </div>
           )}
 
-          {/* ========================================================= */}
-          {/* VIEW A: SIGN UP / CREATE WORKSPACE ACCOUNT               */}
-          {/* ========================================================= */}
+          {/* VIEW A: SIGN UP */}
           {authMode === 'signup' && (
             <form onSubmit={handleSignUpSubmit} className="space-y-3.5">
-              {/* Business Name Field */}
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Business or Company Name
@@ -395,7 +485,6 @@ function LoginForm() {
                 </div>
               </div>
 
-              {/* Full Name Field */}
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Your Full Name <span className="text-emerald-400">*</span>
@@ -416,7 +505,6 @@ function LoginForm() {
                 </div>
               </div>
 
-              {/* Work Email Field */}
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Work Email Address <span className="text-emerald-400">*</span>
@@ -429,7 +517,7 @@ function LoginForm() {
                     type="email"
                     value={signUpEmail}
                     onChange={(e) => setSignUpEmail(e.target.value)}
-                    placeholder="e.g. owner@luminaluxe.com"
+                    placeholder="you@company.com"
                     required
                     autoComplete="email"
                     className="w-full pl-9 pr-3 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all"
@@ -437,13 +525,12 @@ function LoginForm() {
                 </div>
               </div>
 
-              {/* Password Field */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-medium text-zinc-300">
                     Create Password <span className="text-emerald-400">*</span>
                   </label>
-                  <span className="text-[10px] text-zinc-500">Min. 6 characters</span>
+                  <span className="text-[10px] text-zinc-500">Min. 8 characters</span>
                 </div>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
@@ -455,6 +542,7 @@ function LoginForm() {
                     onChange={(e) => setSignUpPassword(e.target.value)}
                     placeholder="Create a strong password"
                     required
+                    minLength={8}
                     autoComplete="new-password"
                     className="w-full pl-9 pr-10 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all font-mono"
                   />
@@ -468,7 +556,6 @@ function LoginForm() {
                 </div>
               </div>
 
-              {/* Trust Badges */}
               <div className="pt-2 flex flex-wrap items-center justify-between text-[11px] text-zinc-400 gap-1.5">
                 <span className="flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
@@ -484,7 +571,6 @@ function LoginForm() {
                 </span>
               </div>
 
-              {/* Submit Button */}
               <button
                 type="submit"
                 disabled={isSigningUp}
@@ -504,7 +590,6 @@ function LoginForm() {
                 )}
               </button>
 
-              {/* Switch to Sign In */}
               <div className="pt-3 text-center">
                 <p className="text-xs text-zinc-400">
                   Already have an account?{' '}
@@ -523,241 +608,159 @@ function LoginForm() {
             </form>
           )}
 
-          {/* ========================================================= */}
-          {/* VIEW B: SIGN IN (CREDENTIALS + GOOGLE SSO + MOCK USERS)    */}
-          {/* ========================================================= */}
+          {/* VIEW B: SIGN IN */}
           {authMode === 'signin' && (
             <div>
-              {/* Sign In Method Tabs: Password vs Google */}
-              <div className="grid grid-cols-2 p-1 bg-zinc-950/70 border border-zinc-800/80 rounded-xl mb-5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSignInTab('password');
-                    setFormError(null);
-                  }}
-                  className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 sm:gap-2 truncate ${
-                    activeSignInTab === 'password'
-                      ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700/60'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Username & Password</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSignInTab('google');
-                    setFormError(null);
-                  }}
-                  className={`py-2 px-1.5 sm:px-3 text-[11px] sm:text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 sm:gap-2 truncate ${
-                    activeSignInTab === 'google'
-                      ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700/60'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <GoogleIcon className="w-3.5 h-3.5" />
-                  <span>Google SSO</span>
-                </button>
-              </div>
-
-              {/* Subtab 1: Username & Password */}
-              {activeSignInTab === 'password' && (
+              <form onSubmit={handleCredentialsSignIn} className="space-y-4">
                 <div>
-                  <form onSubmit={handleCredentialsSignIn} className="space-y-4">
-                    {/* Username / Email Field */}
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                        Username or Email
-                      </label>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
-                          <User className="w-4 h-4" />
-                        </div>
-                        <input
-                          type="text"
-                          value={username}
-                          onChange={(e) => setUsername(e.target.value)}
-                          placeholder="e.g. owner or owner@businessos.com"
-                          required
-                          autoComplete="username"
-                          className="w-full pl-9 pr-3 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all"
-                        />
-                      </div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    Email or Username
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
+                      <User className="w-4 h-4" />
                     </div>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="you@company.com"
+                      required
+                      autoComplete="username"
+                      className="w-full pl-9 pr-3 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all"
+                    />
+                  </div>
+                </div>
 
-                    {/* Password Field */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-medium text-zinc-300">
-                          Password
-                        </label>
-                        <span className="text-[10px] text-zinc-500">
-                          Case-sensitive
-                        </span>
-                      </div>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
-                          <Lock className="w-4 h-4" />
-                        </div>
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Enter password"
-                          required
-                          autoComplete="current-password"
-                          className="w-full pl-9 pr-10 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition-colors"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Password</label>
+                    <span className="text-[10px] text-zinc-500">Case-sensitive</span>
+                  </div>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-500">
+                      <Lock className="w-4 h-4" />
                     </div>
-
-                    {/* Submit Button */}
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter password"
+                      required
+                      autoComplete="current-password"
+                      className="w-full pl-9 pr-10 py-2.5 bg-zinc-950/70 border border-zinc-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50 transition-all font-mono"
+                    />
                     <button
-                      type="submit"
-                      disabled={isSubmitting || quickLoginLoadingUser !== null}
-                      className="w-full mt-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 text-white rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer disabled:cursor-not-allowed"
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
-                      {isSubmitting ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin text-white" />
-                          <span>Verifying credentials...</span>
-                        </>
-                      ) : (
-                        <>
-                          <KeyRound className="w-4 h-4" />
-                          <span>Sign In with Password</span>
-                          <ArrowRight className="w-3.5 h-3.5 ml-1" />
-                        </>
-                      )}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
-                  </form>
+                  </div>
+                </div>
 
-                  {/* Pre-Configured Mock Users Section */}
-                  <div className="mt-6 pt-5 border-t border-zinc-800/80">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
-                        <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Pre-Configured Mock Users (Instant 1-Click Login):</span>
-                      </p>
-                      <span className="text-[10px] text-zinc-500">Click to fill & sign in</span>
-                    </div>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || quickLoginLoadingUser !== null}
+                  className="w-full mt-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 text-white rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>Verifying credentials...</span>
+                    </>
+                  ) : (
+                    <>
+                      <KeyRound className="w-4 h-4" />
+                      <span>Sign In with Password</span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </>
+                  )}
+                </button>
+              </form>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {PRIMARY_MOCK_USERS.map((mockUser) => {
-                        const isTargetLoading = quickLoginLoadingUser === mockUser.id;
-                        const isCopied = copiedId === mockUser.id;
+              {/* Development-only demo accounts */}
+              {IS_DEV && (
+                <div className="mt-6 pt-5 border-t border-zinc-800/80">
+                  <div className="flex items-center justify-between mb-3">
+                    <p className="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Local Dev Demo Accounts:</span>
+                    </p>
+                    <span className="text-[10px] text-zinc-500">Dev only</span>
+                  </div>
 
-                        return (
-                          <div
-                            key={mockUser.id}
-                            onClick={() => handleQuickSignIn(mockUser)}
-                            className="group relative p-2.5 bg-zinc-950/60 hover:bg-zinc-800/60 border border-zinc-800/80 hover:border-emerald-500/50 rounded-xl transition-all cursor-pointer text-left flex flex-col justify-between"
-                          >
-                            <div>
-                              <div className="flex items-center justify-between mb-1">
-                                <span className="text-xs font-semibold text-zinc-200 group-hover:text-emerald-400 truncate">
-                                  {mockUser.name}
-                                </span>
-                                <span
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase shrink-0 ${mockUser.roleBadgeColor}`}
-                                >
-                                  {mockUser.role}
-                                </span>
-                              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {PRIMARY_MOCK_USERS.map((mockUser) => {
+                      const isTargetLoading = quickLoginLoadingUser === mockUser.id;
+                      const isCopied = copiedId === mockUser.id;
 
-                              <p className="text-[10px] text-zinc-400 font-mono truncate">
-                                user: <span className="text-zinc-200">{mockUser.username}</span>
-                              </p>
-                              <p className="text-[10px] text-zinc-500 font-mono truncate">
-                                pass: <span className="text-zinc-400">{mockUser.password}</span>
-                              </p>
+                      return (
+                        <div
+                          key={mockUser.id}
+                          onClick={() => handleQuickSignIn(mockUser)}
+                          className="group relative p-2.5 bg-zinc-950/60 hover:bg-zinc-800/60 border border-zinc-800/80 hover:border-emerald-500/50 rounded-xl transition-all cursor-pointer text-left flex flex-col justify-between"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-xs font-semibold text-zinc-200 group-hover:text-emerald-400 truncate">
+                                {mockUser.name}
+                              </span>
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase shrink-0 ${mockUser.roleBadgeColor}`}
+                              >
+                                {mockUser.role}
+                              </span>
                             </div>
 
-                            <div className="mt-2 pt-2 border-t border-zinc-900 flex items-center justify-between">
-                              <span className="text-[9px] text-zinc-500 truncate max-w-[120px]">
-                                {mockUser.permissionsSummary.split('•')[0]}
-                              </span>
+                            <p className="text-[10px] text-zinc-400 font-mono truncate">
+                              user: <span className="text-zinc-200">{mockUser.username}</span>
+                            </p>
+                          </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  title="Copy login credentials"
-                                  onClick={(e) => handleCopyCredentials(mockUser, e)}
-                                  className="p-1 text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 rounded transition-colors"
-                                >
-                                  {isCopied ? (
-                                    <Check className="w-3 h-3 text-emerald-400" />
-                                  ) : (
-                                    <Copy className="w-3 h-3" />
-                                  )}
-                                </button>
+                          <div className="mt-2 pt-2 border-t border-zinc-900 flex items-center justify-between">
+                            <span className="text-[9px] text-zinc-500 truncate max-w-[120px]">
+                              {mockUser.permissionsSummary.split('•')[0]}
+                            </span>
 
-                                <button
-                                  type="button"
-                                  disabled={isTargetLoading}
-                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 group-hover:text-emerald-300"
-                                >
-                                  {isTargetLoading ? (
-                                    <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
-                                  ) : (
-                                    <>
-                                      <span>Log in</span>
-                                      <ArrowRight className="w-2.5 h-2.5 group-hover:translate-x-0.5 transition-transform" />
-                                    </>
-                                  )}
-                                </button>
-                              </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                title="Copy login credentials"
+                                onClick={(e) => handleCopyCredentials(mockUser, e)}
+                                className="p-1 text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 rounded transition-colors"
+                              >
+                                {isCopied ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isTargetLoading}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 group-hover:text-emerald-300"
+                              >
+                                {isTargetLoading ? (
+                                  <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
+                                ) : (
+                                  <>
+                                    <span>Log in</span>
+                                    <ArrowRight className="w-2.5 h-2.5 group-hover:translate-x-0.5 transition-transform" />
+                                  </>
+                                )}
+                              </button>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Subtab 2: Google SSO */}
-              {activeSignInTab === 'google' && (
-                <div className="space-y-4">
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignIn}
-                    disabled={isGoogleLoading}
-                    className="w-full relative group py-3 px-4 bg-white hover:bg-zinc-100 text-zinc-900 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-3 shadow-md hover:shadow-lg disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    {isGoogleLoading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin text-zinc-700" />
-                        <span>{t('auth.connectingGoogle', 'Connecting to Google...')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <GoogleIcon className="w-4 h-4" />
-                        <span>{t('auth.continueWithGoogle', 'Continue with Google')}</span>
-                      </>
-                    )}
-                  </button>
-
-                  <div className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-800/80 flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      Fast, secure single sign-on powered by Google OAuth 2.0 with automatic organization workspace binding and role assignment.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Switch to Sign Up */}
               <div className="mt-6 pt-4 border-t border-zinc-800/80 text-center">
                 <p className="text-xs text-zinc-400">
                   Don&apos;t have a workspace yet?{' '}
@@ -779,7 +782,7 @@ function LoginForm() {
           {/* Security Footer Note */}
           <div className="mt-6 pt-4 border-t border-zinc-800/80 flex items-center justify-center gap-2 text-[11px] text-zinc-500">
             <Lock className="w-3 h-3 text-zinc-500" />
-            <span>Multi-Tenant JWT • Neon PostgreSQL Session Enforced</span>
+            <span>Multi-Tenant JWT • Google OAuth 2.0 • Neon PostgreSQL</span>
           </div>
         </div>
 

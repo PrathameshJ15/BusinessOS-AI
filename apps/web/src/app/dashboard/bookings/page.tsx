@@ -20,7 +20,7 @@ import { PaymentLinkModal } from '@/components/PaymentLinkModal';
 
 export default function BookingsPage() {
   const { bookings, services, staff, customers, addBooking, createInvoice, canAccess, addToast, t } = useApp();
-  const availableStaff = staff || [];
+  const availableStaff = React.useMemo(() => staff || [], [staff]);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [whatsAppData, setWhatsAppData] = useState({ name: '', phone: '', service: '' });

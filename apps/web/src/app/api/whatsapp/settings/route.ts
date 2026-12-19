@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerUser } from '@/lib/auth';
+import { requireServerUser, isUnauthorizedError } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { validateWhatsAppPhone } from '@/lib/whatsapp';
 import { mockWhatsAppSettings } from '@businessos/database';
@@ -11,9 +11,7 @@ export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let settings = await prisma.whatsAppSettings.findUnique({
       where: { organizationId: user.organizationId },
@@ -43,6 +41,9 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ settings });
   } catch (error) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[GET /api/whatsapp/settings] Error:', error);
     return NextResponse.json(
       { error: 'Failed to retrieve WhatsApp settings.' },
@@ -55,9 +56,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const activeEmailHeader = request.headers.get('x-saarthi-user-email');
-    const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-    const user = await getServerUser(activeEmailHeader || cookieEmail || undefined);
+    const user = await requireServerUser();
 
     let body: any;
     try {
@@ -116,6 +115,9 @@ export async function POST(request: NextRequest) {
       message: 'WhatsApp configuration successfully saved to Neon database.',
     });
   } catch (error: any) {
+    if (isUnauthorizedError(error)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     console.error('[POST /api/whatsapp/settings] Error:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to update WhatsApp settings.' },

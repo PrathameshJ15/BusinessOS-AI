@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 
-const NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || 'businessos-super-secret-nextauth-session-key-2026';
-
 // Explicit public routes that never require authentication
 const PUBLIC_EXACT_PATHS = [
   '/',
@@ -14,13 +12,13 @@ const PUBLIC_EXACT_PATHS = [
 
 // Public route prefixes
 const PUBLIC_PREFIXES = [
-  '/site',               // Public business storefronts (e.g. /site/lumina-luxe)
-  '/go',                 // Public marketing smart links (e.g. /go/promo)
-  '/api/auth',           // NextAuth authentication endpoints (session, csrf, signin, callback)
-  '/api/health',         // Health check endpoint
-  '/api/billing/webhook', // Razorpay webhook receiver
+  '/site',                // Public business storefronts (e.g. /site/lumina-luxe)
+  '/go',                  // Public marketing smart links (e.g. /go/promo)
+  '/api/auth',            // NextAuth authentication endpoints (session, csrf, signin, callback, register, logout)
+  '/api/health',          // Health check endpoint
+  '/api/billing/webhook', // Razorpay webhook receiver (verified via HMAC signature)
   '/api/analytics/track', // Public visit tracking telemetry
-  '/api/site',           // Public storefront API
+  '/api/site',            // Public storefront API
 ];
 
 // Map of legacy or friendly shortcut routes to actual dashboard destination
@@ -64,37 +62,23 @@ export async function middleware(request: NextRequest) {
   const resolvedTarget = SHORTCUT_ROUTES[pathname];
   const targetDestination = resolvedTarget || pathname;
 
-  // 4. Verify Authentication Context
-  const token = await getToken({ req: request, secret: NEXTAUTH_SECRET });
-  const cookieEmail = request.cookies.get('saarthi_user_email')?.value;
-  const sessionToken =
-    request.cookies.get('next-auth.session-token')?.value ||
-    request.cookies.get('__Secure-next-auth.session-token')?.value;
-  const authHeader = request.headers.get('authorization');
-  const userEmailHeader = request.headers.get('x-saarthi-user-email');
-
-  const isAuthenticated = Boolean(
-    token ||
-    sessionToken ||
-    cookieEmail ||
-    (authHeader && authHeader.startsWith('Bearer ')) ||
-    userEmailHeader
-  );
+  // 4. Strictly verify signed NextAuth JWT cookie (fail closed if NEXTAUTH_SECRET is unset)
+  const secret = process.env.NEXTAUTH_SECRET;
+  const token = secret ? await getToken({ req: request, secret }) : null;
+  const isAuthenticated = Boolean(token?.email);
 
   // 5. Handle Unauthenticated Requests
   if (!isAuthenticated) {
-    // If request targets an API endpoint: reject with 401 Unauthorized
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(
         {
-          error: 'Unauthorized. Authentication required before accessing internal SaaS APIs.',
+          error: 'Unauthorized. Please sign in to access this API.',
           code: 'UNAUTHORIZED',
         },
         { status: 401 }
       );
     }
 
-    // If request targets a page route: redirect to /login with preserved callbackUrl
     const loginUrl = new URL('/login', request.url);
     const callbackPath = targetDestination + (resolvedTarget ? '' : search);
     loginUrl.searchParams.set('callbackUrl', callbackPath);
@@ -107,8 +91,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL(resolvedTarget + search, request.url));
   }
 
-  // 7. Authenticated User accessing Protected Pages: Attach Anti-Cache Security Headers
-  // Prevents browser Back-Forward Cache (BFCache) from rendering stale protected pages after logout
+  // 7. Attach Anti-Cache Security Headers on Protected Pages to defeat BFCache after logout
   const response = NextResponse.next();
   if (
     pathname.startsWith('/dashboard') ||
@@ -128,12 +111,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico, logo-*.png, etc.
-     */
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };
